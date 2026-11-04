@@ -17,7 +17,7 @@
 
 \title{\textbf{Study A: Spatial Preservation vs.\ Parameter Count}\\[2pt]
 \large New trials vs.\ old, model depths, and why skip connections help}
-\author{Abdulrahman Mahmoud --- DLoc lightweight localization}
+\author{DLoc Lightweight Localization Team}
 \date{\today}
 
 \begin{document}
@@ -150,90 +150,108 @@ they differ only in whether three high-resolution encoder feature maps are route
 into the decoder. That is the only variable behind the \S1 improvement.
 
 %============================================================
-\section{Why skip connections increase accuracy}
+\section{Why skip connections increase accuracy --- what the gradients show}
 
-The intuition raised (``the gradient to the early layers is very small, so the
-skip carries over part of what was learned in the initial layers'') is correct,
-and it is actually \emph{two} mechanisms that a skip connection provides at once.
+The intuition raised was: \emph{``the gradient to the early layers is very small
+(vanishing), so the skip carries over part of what was learned in the initial
+layers.''} We tested this directly by logging, every epoch, the L2 norm of the
+gradient reaching each layer group of the no-skip and skip models (\S4). The
+measurement gives a clear --- and partly surprising --- answer.
 
-A deep encoder--decoder suffers two things as it goes deep:
-\begin{enumerate}
-\item \textbf{Backward (gradient flow).} The error gradient must travel back
-through the whole bottleneck to reach the early encoder layers; through dozens of
-layers it attenuates (the vanishing-gradient effect), so the early layers barely
-update. A skip connection opens a \emph{short path}: the loss gradient flows
-directly from the decoder into the mid/early encoder features via the
-concatenation, bypassing the bottleneck. The early layers then receive a larger,
-less-attenuated gradient and keep learning. \emph{This is exactly the
-``gradient-is-small $\Rightarrow$ skip helps'' reasoning.}
-\item \textbf{Forward (feature reuse).} The encoder downsamples
-$161\times361 \to \approx 6\times12$ (a $\sim$27$\times$ spatial reduction), which
-destroys fine spatial resolution. The skip copies the \emph{high-resolution}
-early feature maps straight into the decoder, so the decoder can reconstruct the
-sharp 2D structure --- the precise peak location --- that the bottleneck threw
-away. This is literally ``carrying over what was learned in the initial layers,''
-but as a forward signal.
-\end{enumerate}
+\paragraph{There is no vanishing gradient here.} In both models the gradient
+profile is \emph{U-shaped}: largest at the input (\texttt{inc}, \texttt{enc1}) and
+at the output (\texttt{final}), smallest in the middle (bottleneck / first decoder
+stage). So even \emph{without} skips the early layers receive among the
+\emph{largest} gradients in the network --- they are not starved. The premise that
+the early-layer gradient is tiny does not hold for this architecture.
 
-For a localization \emph{heatmap} --- where the target is a precise 2D position
---- the forward spatial-detail path (2) is likely the dominant driver, which is
-why the gain is largest at the hard tail (P90 $-8.6\%$ vs.\ mean $-5.9\%$ in
-\S1). The gradient experiment in \S4 measures the backward path (1) directly.
+\paragraph{Skips make the early-layer gradient \emph{smaller}, not larger, and
+move learning to the output.} Adding skips \emph{reduces} the gradient reaching the
+first layers by about $10\times$ early in training (first conv: no-skip
+$\approx0.38$ vs.\ skip $\approx0.036$ at epoch~1; $0.100$ vs.\ $0.015$ averaged
+over epochs~1--5), settling to $\approx2\times$ at convergence. At the same time
+the gradient at the \emph{output} layer \emph{grows} with skips ($0.33$ vs.\
+$0.26$). Learning shifts from the encoder toward the decoder.
 
-\paragraph{The testable prediction.} If the gradient argument holds, then
-without skips the gradient norm should \emph{collapse} toward the earliest layers,
-and skips should \emph{restore/flatten} it. Equivalently, the early-layer
-(\texttt{inc}, \texttt{enc1}) gradient norm should be higher \emph{with} skips.
+\paragraph{Why: forward feature-reuse (this confirms the ``carry over the initial
+layers'' idea).} The skip copies the high-resolution early feature maps
+\emph{directly} into the decoder. The decoder can then reconstruct the sharp 2D
+peak from those features instead of forcing the error back through the bottleneck
+to re-teach the encoder --- so the early layers barely need to change (small
+gradient) and stay close to their good ImageNet-pretrained state, while the
+decoder does more of the work (large output gradient). Tellingly, even though a
+skip gives \texttt{enc1} an \emph{extra} gradient path, its gradient is
+\emph{smaller} with skips --- direct proof that the decoder no longer needs to
+backpropagate much error through the encoder. This is exactly ``carrying over what
+was learned in the initial layers,'' but as a \emph{forward} signal, not a
+gradient-highway rescue.
+
+\paragraph{Takeaway.} The skip's benefit (\S1) is \emph{spatial feature routing},
+not optimization rescue: it preserves and reuses the high-resolution structure of
+the early layers. This matches the thesis claim --- accuracy comes from preserving
+the spatial relation between adjacent pixels, not from extra capacity or better
+gradient flow --- and reframes the Mamba failure as a loss of that 2D structure.
 
 %============================================================
 \section{Gradient-descent snapshot and gradient-flow graphs}
 
 The script \texttt{code/evaluation/studyA\_gradients.py} re-trains the two anchor
 models (no-skip and skip, decoder width~1.0, seed~42) with the identical setup of
-\texttt{train\_studyA.py}, and logs, every epoch, the training/test curves and the
-L2 norm of the gradient reaching each layer group.
-
-\begin{figure}[h]
-\centering
-\figbox{StudyA-figs/fig-training-curves.png}{0.7}
-\caption{\textbf{Gradient-descent snapshot.} Test mean error vs.\ epoch, skip vs.\
-no-skip. The skip curve descends to a lower error and stays below the no-skip
-curve throughout.}
-\end{figure}
+\texttt{train\_studyA.py}, logging the training curve and per-layer gradient norms
+every epoch. These are 60-epoch, single-seed \emph{diagnostic} runs: their purpose
+is the gradient behaviour, not final accuracy --- the converged accuracy
+comparison (120 epochs, 3 seeds, where skip wins) is \S1.
 
 \begin{figure}[h]
 \centering
 \figbox{StudyA-figs/fig-grad-profile.png}{0.72}
-\caption{\textbf{Gradient vs.\ depth (the key plot).} Gradient L2 norm (log scale)
-reaching each layer group, ordered input\,$\to$\,output; early layers highlighted.
-The gradient argument predicts the no-skip profile drops toward the early layers
-while the skip profile stays flatter --- skips restore the gradient to the
-initial layers.}
+\caption{\textbf{Gradient vs.\ depth (the key result).} Gradient L2 norm (log
+scale) reaching each layer group, input\,$\to$\,output; early layers highlighted.
+Both profiles are \emph{U-shaped} (no vanishing gradient). The no-skip curve sits
+\emph{above} the skip curve at every layer except the output: skips make the
+early-layer gradient $\sim$10$\times$ smaller and raise the output-layer gradient
+--- learning moves to the decoder because the skip delivers the early features
+directly.}
 \end{figure}
 
 \begin{figure}[h]
 \centering
-\figbox{StudyA-figs/fig-grad-early.png}{0.7}
+\figbox{StudyA-figs/fig-grad-early.png}{0.68}
 \caption{\textbf{Early-layer gradient over training.} Gradient norm at the first
-conv (\texttt{inc}) vs.\ epoch, skip vs.\ no-skip.}
+conv (\texttt{inc}) vs.\ epoch. Both dip during the fast-learning phase
+($\sim$ep~15) then plateau; the no-skip first layer keeps a $\sim$2$\times$ larger
+gradient than the skip one throughout --- the skip model leaves its early layers
+nearer their pretrained state.}
 \end{figure}
 
-\noindent\emph{(Figures populate automatically once the $\sim$1.5--2.2\,h run
-finishes and the three PNGs are placed in \texttt{StudyA-figs/}; the one-line
-confirmation of the predicted pattern will be added then.)}
+\begin{figure}[h]
+\centering
+\figbox{StudyA-figs/fig-training-curves.png}{0.68}
+\caption{\textbf{Gradient-descent snapshot (60-epoch diagnostic).} Test mean error
+vs.\ epoch. Both models train stably and converge to $\approx1.0$\,m in this
+truncated single-seed run (vs.\ the converged 120-epoch values of $0.83$--$0.88$\,m
+in \S1, where skip is better). Shown to illustrate training dynamics; this is
+\emph{not} the accuracy comparison.}
+\end{figure}
+
+\noindent\textbf{Result.} The measurement \emph{refutes} the vanishing-gradient
+explanation (there is no gradient starvation without skips) but \emph{confirms} the
+forward ``carry-over'' explanation: skips route the pretrained high-resolution
+early features into the decoder, so the early layers need little updating and the
+decoder specialises. The accuracy gain in \S1 is therefore spatial feature reuse.
 
 %============================================================
 \section{Conclusion}
 
-Keeping the spatial relation between adjacent pixels --- via skip connections,
-and further via multi-scale (ASPP) --- improves localization accuracy by
-\textbf{$\approx$6\% (mean) / $\approx$9\% (P90)} for skips and
-\textbf{$\approx$10\%} with multi-scale, \emph{at essentially constant depth and
-with no benefit from added parameters} (tripling the plain decoder changed
-nothing). The mechanism is a skip connection acting simultaneously as a
-gradient highway to the early layers and as a forward high-resolution
-feature path; for a 2D localization heatmap the latter dominates, consistent with
-the larger tail-error improvement. This directly supports the thesis's choice of
+Keeping the spatial relation between adjacent pixels --- via skip connections, and
+further via multi-scale (ASPP) --- improves localization accuracy by
+\textbf{$\approx$6\% (mean) / $\approx$9\% (P90)} for skips and \textbf{$\approx$10\%}
+with multi-scale, \emph{at constant depth and with no benefit from added
+parameters} (tripling the plain decoder changed nothing). The gradient measurement
+shows the mechanism is \emph{forward feature-reuse}: skips deliver the
+high-resolution early-layer features straight to the decoder (which also leaves
+those early layers with $\sim$10$\times$ smaller gradients), rather than fixing a
+vanishing gradient --- there is none. This directly supports the thesis's choice of
 a U-Net student and reframes the Mamba failure as a loss of 2D spatial locality
 rather than a lack of capacity.
 
