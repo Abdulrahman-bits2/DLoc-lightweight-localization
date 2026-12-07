@@ -30,15 +30,23 @@ Expect student `deep` ~[1,320,6,12], `mid` ~[1,96,11,23]; teacher `enc_model.out
 and `decoder.output` (heatmap). The FitNets regressor auto-adapts to the probed bottleneck channel
 count. If `enc_model.output` is NOT the encoder feature on this checkpoint, tell me and I'll rewire it.
 
-## 3. Run the ledger (~6 h) — under tmux (no volume!)
+## 3. Run the ledger (~6 h)
 ```bash
-export STUDYC_HF_REPO=JustAGeek/dloc-code     # additive sync under studyC/ after each run
-tmux new -s studyC 'bash code/training/run_studyC.sh 2>&1 | tee studyC.log'
+export STUDYC_HF_REPO=JustAGeek/dloc-code     # additive sync under studyC/ after each run (optional)
+nohup bash code/training/run_studyC.sh > studyC.log 2>&1 &   # survives RDP disconnect
+tail -f studyC.log                                            # watch; Ctrl+C just stops watching
 ```
-`run_studyC.sh` first pre-computes the teacher signals **once** (~2 min each) if missing —
-`teacher_train_outputs.pt` (heatmaps) + `teacher_train_bottleneck.pt` (encoder feature, ~4.5 GB) —
-then trains the 12 runs and finally calls `eval_studyC.py` (corruption suite on every best
-checkpoint; corruptions seeded identically across variants). Resume-safe (skips existing summaries).
+**Teacher mode (default `onfly`):** the DLoc teacher is loaded once onto the GPU and run per batch
+to produce the output heatmap + encoder bottleneck. **No precompute, no 33 GB stored tensor** → fits
+the PBL 60 GB RAM cap (~25 GB peak). The teacher's encoder/decoder depend only on `w`, so the signals
+are identical to the old precomputed tensors. Set `TEACHER_MODE=precomputed` only on a big-RAM box
+(then it builds `teacher_train_outputs.pt` + `teacher_train_bottleneck.pt` ~33 GB first).
+
+`run_studyC.sh` trains the 12 runs then calls `eval_studyC.py` (corruption suite on every best
+checkpoint; corruptions seeded identically across variants). **Resume-safe two ways:** completed
+variants skip via their `summary.json`, and an interrupted variant continues mid-run from its
+per-epoch `runs_studyC/resume_<variant>_seed<seed>.pt` checkpoint — just re-run the same command
+(good for time-sharing the machine with the postgrad).
 
 ## 4. Aggregate
 ```bash

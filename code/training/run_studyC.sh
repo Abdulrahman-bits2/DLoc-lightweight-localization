@@ -21,6 +21,7 @@ RESULTS_DIR="${RESULTS_DIR:-./results_studyC}"
 OUT_DIR="${OUT_DIR:-./runs_studyC}"
 EPOCHS="${EPOCHS:-50}"
 TEACHER_DIR="${TEACHER_DIR:-./runs/2026-05-21-06-51-03}"
+TEACHER_MODE="${TEACHER_MODE:-onfly}"   # onfly = run teacher per batch (fits 60GB, no 33GB precompute)
 DATA_DIR="${DATA_DIR:-./data}"
 HF_REPO="${STUDYC_HF_REPO:-}"
 
@@ -42,14 +43,20 @@ sync_hf() {
     && echo "   weights synced" || echo "   !! weights sync failed"
 }
 
-# --- one-time teacher pre-compute (offline KD; ~2 min) ---
-if [ ! -f "$DATA_DIR/teacher_train_outputs.pt" ]; then
-  echo "=== precompute teacher output heatmaps ==="
-  "$PY" "$HERE/precompute_teacher.py"
-fi
-if [ ! -f "$DATA_DIR/teacher_train_bottleneck.pt" ]; then
-  echo "=== precompute teacher encoder bottleneck ==="
-  "$PY" "$HERE/precompute_teacher_bottleneck.py" --teacher_dir "$TEACHER_DIR" --data_dir "$DATA_DIR"
+# --- teacher signals ---
+# onfly (default): teacher runs per batch inside train_studyC.py -> NO precompute, fits 60GB.
+# precomputed: build the saved tensors first (needs ~33GB RAM for the bottleneck -> big-RAM boxes only).
+if [ "$TEACHER_MODE" = "precomputed" ]; then
+  if [ ! -f "$DATA_DIR/teacher_train_outputs.pt" ]; then
+    echo "=== precompute teacher output heatmaps ==="
+    "$PY" "$HERE/precompute_teacher.py"
+  fi
+  if [ ! -f "$DATA_DIR/teacher_train_bottleneck.pt" ]; then
+    echo "=== precompute teacher encoder bottleneck (~33GB) ==="
+    "$PY" "$HERE/precompute_teacher_bottleneck.py" --teacher_dir "$TEACHER_DIR" --data_dir "$DATA_DIR"
+  fi
+else
+  echo "=== teacher_mode=onfly — teacher runs per batch, no precompute needed ==="
 fi
 
 echo "=== Study C: ${#RUNS[@]} runs, ${EPOCHS} epochs each ==="
@@ -62,6 +69,7 @@ for r in "${RUNS[@]}"; do
   echo ""
   echo "--- [$i/${#RUNS[@]}] variant=$1 seed=$2 ---"
   "$PY" "$TRAIN" --variant "$1" --seed "$2" --epochs "$EPOCHS" \
+    --teacher_mode "$TEACHER_MODE" --teacher_dir "$TEACHER_DIR" \
     --data_dir "$DATA_DIR" --results_dir "$RESULTS_DIR" --out_dir "$OUT_DIR" \
     || echo "!! run $i ($1 seed $2) failed — continuing"
   sync_hf
