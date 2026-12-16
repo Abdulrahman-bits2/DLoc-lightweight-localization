@@ -21,7 +21,7 @@ RESULTS_DIR="${RESULTS_DIR:-./results_studyC}"
 OUT_DIR="${OUT_DIR:-./runs_studyC}"
 EPOCHS="${EPOCHS:-50}"
 TEACHER_DIR="${TEACHER_DIR:-./runs/2026-05-21-06-51-03}"
-TEACHER_MODE="${TEACHER_MODE:-onfly}"   # onfly = run teacher per batch (fits 60GB, no 33GB precompute)
+TEACHER_MODE="${TEACHER_MODE:-stream}"  # stream=mmap precomputed teacher .npy per batch (student-speed, fits 60GB) | onfly | precomputed
 DATA_DIR="${DATA_DIR:-./data}"
 HF_REPO="${STUDYC_HF_REPO:-}"
 
@@ -44,15 +44,22 @@ sync_hf() {
 }
 
 # --- teacher signals ---
-# onfly (default): teacher runs per batch inside train_studyC.py -> NO precompute, fits 60GB.
-# precomputed: build the saved tensors first (needs ~33GB RAM for the bottleneck -> big-RAM boxes only).
-if [ "$TEACHER_MODE" = "precomputed" ]; then
+# stream (default): precompute teacher signals ONCE to disk memmaps (~5 min, ~37GB disk, fits 60GB),
+#   then train_studyC.py mmaps + gathers per batch at student speed.
+# onfly: teacher runs per batch (no precompute, fits 60GB, but ~4x slower).
+# precomputed: build full .pt tensors in RAM (~33GB -> big-RAM boxes only).
+if [ "$TEACHER_MODE" = "stream" ]; then
+  if [ ! -f "$DATA_DIR/teacher_train_bottleneck.npy" ] || [ ! -f "$DATA_DIR/teacher_train_outputs.npy" ]; then
+    echo "=== precompute teacher signals to disk memmaps (stream mode) ==="
+    "$PY" "$HERE/precompute_teacher_stream.py" --teacher_dir "$TEACHER_DIR" --data_dir "$DATA_DIR"
+  fi
+elif [ "$TEACHER_MODE" = "precomputed" ]; then
   if [ ! -f "$DATA_DIR/teacher_train_outputs.pt" ]; then
     echo "=== precompute teacher output heatmaps ==="
     "$PY" "$HERE/precompute_teacher.py"
   fi
   if [ ! -f "$DATA_DIR/teacher_train_bottleneck.pt" ]; then
-    echo "=== precompute teacher encoder bottleneck (~33GB) ==="
+    echo "=== precompute teacher encoder bottleneck (~33GB RAM) ==="
     "$PY" "$HERE/precompute_teacher_bottleneck.py" --teacher_dir "$TEACHER_DIR" --data_dir "$DATA_DIR"
   fi
 else

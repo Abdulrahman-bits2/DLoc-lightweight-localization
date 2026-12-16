@@ -36,11 +36,14 @@ export STUDYC_HF_REPO=JustAGeek/dloc-code     # additive sync under studyC/ afte
 nohup bash code/training/run_studyC.sh > studyC.log 2>&1 &   # survives RDP disconnect
 tail -f studyC.log                                            # watch; Ctrl+C just stops watching
 ```
-**Teacher mode (default `onfly`):** the DLoc teacher is loaded once onto the GPU and run per batch
-to produce the output heatmap + encoder bottleneck. **No precompute, no 33 GB stored tensor** → fits
-the PBL 60 GB RAM cap (~25 GB peak). The teacher's encoder/decoder depend only on `w`, so the signals
-are identical to the old precomputed tensors. Set `TEACHER_MODE=precomputed` only on a big-RAM box
-(then it builds `teacher_train_outputs.pt` + `teacher_train_bottleneck.pt` ~33 GB first).
+**Teacher mode (default `stream`):** `run_studyC.sh` first runs `precompute_teacher_stream.py` once
+(~5 min) to write the teacher output heatmap + encoder bottleneck to **on-disk fp16 memmaps**
+(`teacher_train_{outputs,bottleneck}.npy`, ~37 GB disk; loads only `w+lbl`, so the precompute itself
+fits 60 GB). Training then **mmaps** them and gathers each batch's rows at **student speed** (~3–4×
+faster than onfly) while staying 60 GB-safe (file pages are reclaimable). The teacher's
+encoder/decoder depend only on `w`, so these signals are identical to the old precomputed tensors.
+Alternatives: `TEACHER_MODE=onfly` (teacher per batch; no precompute, ~4× slower; measured 294 s/epoch
+on the RTX 5000) or `TEACHER_MODE=precomputed` (full `.pt` in RAM, big-RAM boxes only).
 
 `run_studyC.sh` trains the 12 runs then calls `eval_studyC.py` (corruption suite on every best
 checkpoint; corruptions seeded identically across variants). **Resume-safe two ways:** completed

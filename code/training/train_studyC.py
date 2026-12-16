@@ -72,13 +72,18 @@ def parse_args():
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--num_workers", type=int, default=0)  # 0 = no RAM-heavy worker forks (safe on <256GB boxes)
-    p.add_argument("--teacher_mode", choices=["onfly", "precomputed"], default="onfly",
-                   help="onfly=run teacher per batch (fits 60GB); precomputed=load saved tensors")
+    p.add_argument("--teacher_mode", choices=["onfly", "stream", "precomputed"], default="onfly",
+                   help="onfly=teacher per batch (slow, fits 60GB); stream=mmap precomputed .npy "
+                        "per batch (student-speed, fits 60GB); precomputed=load full .pt (big-RAM only)")
     p.add_argument("--teacher_dir", type=str, default="./runs/2026-05-21-06-51-03",
                    help="DLoc teacher checkpoint dir (onfly mode)")
     p.add_argument("--data_dir", type=str, default="./data")
     p.add_argument("--teacher_out", type=str, default="./data/teacher_train_outputs.pt")
     p.add_argument("--teacher_bottleneck", type=str, default="./data/teacher_train_bottleneck.pt")
+    p.add_argument("--teacher_out_npy", type=str, default="./data/teacher_train_outputs.npy",
+                   help="stream mode: mmap'd teacher output heatmaps")
+    p.add_argument("--teacher_bot_npy", type=str, default="./data/teacher_train_bottleneck.npy",
+                   help="stream mode: mmap'd teacher bottleneck features")
     p.add_argument("--out_dir", type=str, default="./runs_studyC")
     p.add_argument("--results_dir", type=str, default="./results_studyC")
     p.add_argument("--force", action="store_true")
@@ -159,13 +164,15 @@ def main():
     te_w, te_lbl = load_split(testpath)
     print(f"Train {tr_w.shape[0]} | Test {te_w.shape[0]}")
 
-    # --- teacher (on-the-fly) or precomputed tensors ---
+    # --- teacher signals: onfly (live) / stream (mmap .npy) / precomputed (.pt in RAM) ---
     teacher = enc = dec = None
-    tensors = [tr_w, tr_lbl]
+    onfly = (need_teacher and args.teacher_mode == "onfly")
+    stream = (need_teacher and args.teacher_mode == "stream")
+    t_out_mm = t_bot_mm = None
     i_out = i_bot = None
     t_bot_channels = None
 
-    if need_teacher and args.teacher_mode == "onfly":
+    if onfly:
         print(f"Loading teacher (on-the-fly) from {args.teacher_dir} ...")
         teacher, enc, dec = build_teacher(args.teacher_dir, device)
         # discover bottleneck channel count with a 1-sample forward (for the FitNets regressor)
@@ -174,18 +181,34 @@ def main():
             teacher.test()
             t_bot_channels = enc.output.shape[1]
         print(f"Teacher ready. bottleneck channels={t_bot_channels}")
-    elif need_teacher:  # precomputed
+    elif stream:
         if need_out:
-            t_out = torch.load(args.teacher_out, weights_only=True)
-            assert t_out.shape[0] == tr_w.shape[0], f"teacher_out {t_out.shape[0]} != {tr_w.shape[0]}"
-            i_out = len(tensors); tensors.append(t_out)
-            print(f"teacher outputs: {tuple(t_out.shape)}")
+            t_out_mm = np.load(args.teacher_out_npy, mmap_mode="r")
+            assert t_out_mm.shape[0] == tr_w.shape[0], f"stream out {t_out_mm.shape[0]} != {tr_w.shape[0]}"
+            print(f"stream teacher outputs (mmap): {t_out_mm.shape}")
         if need_bot:
-            t_bot = torch.load(args.teacher_bottleneck, weights_only=True)
-            assert t_bot.shape[0] == tr_w.shape[0], f"teacher_bot {t_bot.shape[0]} != {tr_w.shape[0]}"
-            t_bot_channels = t_bot.shape[1]
-            i_bot = len(tensors); tensors.append(t_bot)
-            print(f"teacher bottleneck: {tuple(t_bot.shape)}")
+            t_bot_mm = np.load(args.teacher_bot_npy, mmap_mode="r")
+            assert t_bot_mm.shape[0] == tr_w.shape[0], f"stream bot {t_bot_mm.shape[0]} != {tr_w.shape[0]}"
+            t_bot_channels = int(t_bot_mm.shape[1])
+            print(f"stream teacher bottleneck (mmap): {t_bot_mm.shape}")
+
+    # dataset: stream prepends the sample index so we can gather teacher rows from the mmap
+    if stream:
+        tensors = [torch.arange(tr_w.shape[0], dtype=torch.long), tr_w, tr_lbl]
+    else:
+        tensors = [tr_w, tr_lbl]
+        if need_teacher and args.teacher_mode == "precomputed":
+            if need_out:
+                t_out = torch.load(args.teacher_out, weights_only=True)
+                assert t_out.shape[0] == tr_w.shape[0], f"teacher_out {t_out.shape[0]} != {tr_w.shape[0]}"
+                i_out = len(tensors); tensors.append(t_out)
+                print(f"teacher outputs: {tuple(t_out.shape)}")
+            if need_bot:
+                t_bot = torch.load(args.teacher_bottleneck, weights_only=True)
+                assert t_bot.shape[0] == tr_w.shape[0], f"teacher_bot {t_bot.shape[0]} != {tr_w.shape[0]}"
+                t_bot_channels = t_bot.shape[1]
+                i_bot = len(tensors); tensors.append(t_bot)
+                print(f"teacher bottleneck: {tuple(t_bot.shape)}")
 
     g = torch.Generator(); g.manual_seed(args.seed)
     train_loader = torch.utils.data.DataLoader(
@@ -258,13 +281,20 @@ def main():
         t0 = time.time()
         student.train()
         for data in train_loader:
-            w = data[0].to(device)
-            lbl = data[1].to(device)
-            if need_teacher and args.teacher_mode == "onfly":
-                t_out_b, t_bot_b = teacher_signals(w, lbl)
+            if stream:
+                idx = data[0].numpy()
+                w = data[1].to(device); lbl = data[2].to(device)
+                t_out_b = (torch.from_numpy(np.ascontiguousarray(t_out_mm[idx])).float().to(device)
+                           if need_out else None)
+                t_bot_b = (torch.from_numpy(np.ascontiguousarray(t_bot_mm[idx])).float().to(device)
+                           if need_bot else None)
             else:
-                t_out_b = data[i_out].to(device) if i_out is not None else None
-                t_bot_b = data[i_bot].to(device).float() if i_bot is not None else None  # stored fp16
+                w = data[0].to(device); lbl = data[1].to(device)
+                if onfly:
+                    t_out_b, t_bot_b = teacher_signals(w, lbl)
+                else:
+                    t_out_b = data[i_out].to(device) if i_out is not None else None
+                    t_bot_b = data[i_bot].to(device).float() if i_bot is not None else None  # fp16
 
             out = student(w)
             L_GT = criterion(out, lbl)
