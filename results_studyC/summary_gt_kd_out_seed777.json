@@ -1,0 +1,20 @@
+{
+  "variant": "gt_kd_out",
+  "run_label": "gt_kd_out_seed777",
+  "seed": 777,
+  "method": "output",
+  "gt_weight": 0.7,
+  "kd_ratio": 0.3,
+  "beta": 0.21268309652805328,
+  "epochs": 50,
+  "teacher_mode": "stream",
+  "best": {
+    "mean": 1.0850841401759348,
+    "median": 0.8,
+    "p90": 2.022621924767267,
+    "p99": 5.830951894845301,
+    "epoch": 46
+  },
+  "best_weights": "./runs_studyC/gt_kd_out_seed777_2026-12-17-11-27-16/best_gt_kd_out.pth",
+  "errors_file": "errors_gt_kd_out_seed777.npy"
+}

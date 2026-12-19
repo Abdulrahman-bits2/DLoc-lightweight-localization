@@ -167,11 +167,11 @@ the early-layer gradient is tiny does not hold for this architecture.
 
 \paragraph{Skips make the early-layer gradient \emph{smaller}, not larger, and
 move learning to the output.} Adding skips \emph{reduces} the gradient reaching the
-first layers by about $10\times$ early in training (first conv: no-skip
-$\approx0.38$ vs.\ skip $\approx0.036$ at epoch~1; $0.100$ vs.\ $0.015$ averaged
-over epochs~1--5), settling to $\approx2\times$ at convergence. At the same time
-the gradient at the \emph{output} layer \emph{grows} with skips ($0.33$ vs.\
-$0.26$). Learning shifts from the encoder toward the decoder.
+first layers by about $11\times$ (3-seed mean at epoch~1: no-skip $0.231$ vs.\ skip
+$0.021$; the effect is consistent across all three seeds, per-seed ratios
+$8$--$20\times$), settling to $\approx2\times$ at convergence. At the same time
+the gradient at the \emph{output} layer \emph{grows} with skips. Learning shifts
+from the encoder toward the decoder.
 
 \paragraph{Why: forward feature-reuse (this confirms the ``carry over the initial
 layers'' idea).} The skip copies the high-resolution early feature maps
@@ -196,42 +196,42 @@ gradient flow --- and reframes the Mamba failure as a loss of that 2D structure.
 \section{Gradient-descent snapshot and gradient-flow graphs}
 
 The script \texttt{code/evaluation/studyA\_gradients.py} re-trains the two anchor
-models (no-skip and skip, decoder width~1.0, seed~42) with the identical setup of
-\texttt{train\_studyA.py}, logging the training curve and per-layer gradient norms
-every epoch. These are 60-epoch, single-seed \emph{diagnostic} runs: their purpose
-is the gradient behaviour, not final accuracy --- the converged accuracy
-comparison (120 epochs, 3 seeds, where skip wins) is \S1.
+models (no-skip and skip, decoder width~1.0, seeds 42/123/777) with the identical
+setup of \texttt{train\_studyA.py}, logging the training curve and per-layer
+gradient norms every epoch. The figures show the \emph{3-seed mean} with a
+min--max band. Their purpose is the gradient behaviour, not final accuracy --- the
+converged accuracy comparison (120 epochs, where skip wins) is \S1.
 
 \begin{figure}[h]
 \centering
 \figbox{StudyA-figs/fig-grad-profile.png}{0.72}
 \caption{\textbf{Gradient vs.\ depth (the key result).} Gradient L2 norm (log
 scale) reaching each layer group, input\,$\to$\,output; early layers highlighted.
-Both profiles are \emph{U-shaped} (no vanishing gradient). The no-skip curve sits
-\emph{above} the skip curve at every layer except the output: skips make the
-early-layer gradient $\sim$10$\times$ smaller and raise the output-layer gradient
---- learning moves to the decoder because the skip delivers the early features
-directly.}
+Mean of 3 seeds (shaded band = min--max). Both profiles are \emph{U-shaped} (no
+vanishing gradient). The no-skip curve sits \emph{above} the skip curve at every
+layer except the output: skips make the early-layer gradient $\sim$11$\times$
+smaller and raise the output-layer gradient --- learning moves to the decoder
+because the skip delivers the early features directly.}
 \end{figure}
 
 \begin{figure}[h]
 \centering
 \figbox{StudyA-figs/fig-grad-early.png}{0.68}
-\caption{\textbf{Early-layer gradient over training.} Gradient norm at the first
-conv (\texttt{inc}) vs.\ epoch. Both dip during the fast-learning phase
-($\sim$ep~15) then plateau; the no-skip first layer keeps a $\sim$2$\times$ larger
-gradient than the skip one throughout --- the skip model leaves its early layers
-nearer their pretrained state.}
+\caption{\textbf{Early-layer gradient over training (3 seeds, band = min--max).}
+Gradient norm at the first conv (\texttt{inc}) vs.\ epoch. Both dip during the
+fast-learning phase ($\sim$ep~15) then plateau; the no-skip first layer keeps a
+$\sim$2$\times$ larger gradient than the skip one throughout --- the skip model
+leaves its early layers nearer their pretrained state.}
 \end{figure}
 
 \begin{figure}[h]
 \centering
 \figbox{StudyA-figs/fig-training-curves.png}{0.68}
-\caption{\textbf{Gradient-descent snapshot (60-epoch diagnostic).} Test mean error
-vs.\ epoch. Both models train stably and converge to $\approx1.0$\,m in this
-truncated single-seed run (vs.\ the converged 120-epoch values of $0.83$--$0.88$\,m
-in \S1, where skip is better). Shown to illustrate training dynamics; this is
-\emph{not} the accuracy comparison.}
+\caption{\textbf{Gradient-descent snapshot (60-epoch diagnostic, 3 seeds).} Test
+mean error vs.\ epoch (mean, band = min--max). Both models train stably and
+converge to $\approx1.0$\,m in this truncated run (vs.\ the converged 120-epoch
+values of $0.83$--$0.88$\,m in \S1, where skip is better). Shown to illustrate
+training dynamics; this is \emph{not} the accuracy comparison.}
 \end{figure}
 
 \noindent\textbf{Result.} The measurement \emph{refutes} the vanishing-gradient

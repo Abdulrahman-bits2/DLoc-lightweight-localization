@@ -1,0 +1,20 @@
+{
+  "variant": "gt_only",
+  "run_label": "gt_only_seed123",
+  "seed": 123,
+  "method": "none",
+  "gt_weight": 1.0,
+  "kd_ratio": 0.0,
+  "beta": null,
+  "epochs": 50,
+  "teacher_mode": "none",
+  "best": {
+    "mean": 1.0559627158225358,
+    "median": 0.7810249675906655,
+    "p90": 1.943952732549167,
+    "p99": 5.09202357083675,
+    "epoch": 50
+  },
+  "best_weights": "./runs_studyC/gt_only_seed123_2026-12-17-06-36-00/best_gt_only.pth",
+  "errors_file": "errors_gt_only_seed123.npy"
+}

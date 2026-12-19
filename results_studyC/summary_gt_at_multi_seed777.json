@@ -1,0 +1,20 @@
+{
+  "variant": "gt_at_multi",
+  "run_label": "gt_at_multi_seed777",
+  "seed": 777,
+  "method": "at_multi",
+  "gt_weight": 0.7,
+  "kd_ratio": 0.3,
+  "beta": 7.961283206939697,
+  "epochs": 50,
+  "teacher_mode": "stream",
+  "best": {
+    "mean": 0.9591004201232963,
+    "median": 0.7810249675906655,
+    "p90": 1.788854381999832,
+    "p99": 4.1436698710201325,
+    "epoch": 27
+  },
+  "best_weights": "./runs_studyC/gt_at_multi_seed777_2026-12-17-17-40-18/best_gt_at_multi.pth",
+  "errors_file": "errors_gt_at_multi_seed777.npy"
+}

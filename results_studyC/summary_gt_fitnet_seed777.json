@@ -1,0 +1,20 @@
+{
+  "variant": "gt_fitnet",
+  "run_label": "gt_fitnet_seed777",
+  "seed": 777,
+  "method": "fitnet",
+  "gt_weight": 0.7,
+  "kd_ratio": 0.3,
+  "beta": 0.009816290810704231,
+  "epochs": 50,
+  "teacher_mode": "stream",
+  "best": {
+    "mean": 0.8904033612318621,
+    "median": 0.7211102550927979,
+    "p90": 1.7,
+    "p99": 3.541063485728834,
+    "epoch": 31
+  },
+  "best_weights": "./runs_studyC/gt_fitnet_seed777_2026-12-18-12-51-33/best_gt_fitnet.pth",
+  "errors_file": "errors_gt_fitnet_seed777.npy"
+}

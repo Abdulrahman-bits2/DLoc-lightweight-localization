@@ -1,0 +1,20 @@
+{
+  "variant": "gt_at_single",
+  "run_label": "gt_at_single_seed42",
+  "seed": 42,
+  "method": "at_single",
+  "gt_weight": 0.7,
+  "kd_ratio": 0.3,
+  "beta": 13.424071311950684,
+  "epochs": 50,
+  "teacher_mode": "stream",
+  "best": {
+    "mean": 1.0580232501336315,
+    "median": 0.8602325267042628,
+    "p90": 1.8692216945848048,
+    "p99": 4.702371480315794,
+    "epoch": 41
+  },
+  "best_weights": "./runs_studyC/gt_at_single_seed42_2026-12-17-12-24-20/best_gt_at_single.pth",
+  "errors_file": "errors_gt_at_single_seed42.npy"
+}

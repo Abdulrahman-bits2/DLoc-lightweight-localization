@@ -1,0 +1,164 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\figbox}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=#2\linewidth]{#1}}%
+  {\fbox{\parbox[c][4cm][c]{#2\linewidth}{\centering\small\color{gray}[\texttt{#1}]}}}}
+
+\title{\textbf{Study C: Which Teacher Knowledge Helps a Compressed WiFi-Localization Student}\\[2pt]
+\large A distillation-mechanism study (no-KD vs.\ output / attention / feature distillation)}
+\author{DLoc Lightweight Localization Team}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent This study answers the question: \emph{when we distill the large DLoc
+teacher into a compressed MobileNet student, which \textbf{kind} of teacher
+knowledge actually helps?} We compare six training recipes that differ only in the
+knowledge-distillation (KD) term, on the same student, data, and schedule, and
+measure both in-distribution accuracy and robustness to input corruption. All
+numbers are the \emph{mean} localization error (metres); the median is
+pixel-quantized and cannot resolve sub-decimetre differences.
+
+%============================================================
+\section{Setup}
+
+\textbf{Student:} MobileNetV2 encoder + light decoder (2.3\,M params, $\approx$7$\times$
+smaller than the 16.5\,M DLoc teacher). \textbf{Teacher:} the trained DLoc
+ResNet encoder--decoder; its output heatmap and encoder bottleneck feature are the
+distillation targets. \textbf{Data:} WILD / Jacobs Hall fig10b (17{,}574 train /
+4{,}260 test); robustness is measured by corrupting the \emph{same} test set (no
+new data). \textbf{Training:} 50 epochs, Adam, identical for every variant; the KD
+term is \emph{auto-balanced on the first batch} ($\beta\,L_\text{aux} =
+\text{kd\_ratio}\cdot\text{gt}\cdot L_\text{GT}$) so attention/FitNets/output all
+start at the same relative strength --- removing hand-tuning as a confound.
+\textbf{Seeds:} 3 (42/123/777) on the anchors (\texttt{gt\_only},
+\texttt{gt\_kd\_out}, \texttt{gt\_at\_multi}) and on the winner (\texttt{gt\_fitnet});
+1 on the two screening variants.
+
+\begin{table}[h]
+\centering
+\caption{The six recipes (the only thing that changes is the KD term).}
+\setlength{\tabcolsep}{6pt}\small
+\begin{tabular}{lll}
+\toprule
+Variant & KD knowledge & What is matched\\
+\midrule
+\texttt{gt\_only}     & none (baseline)     & ground-truth MSE only\\
+\texttt{kd\_out\_only}& output, \emph{no} GT& teacher output heatmap only\\
+\texttt{gt\_kd\_out}  & output + GT         & teacher output heatmap (soft targets)\\
+\texttt{gt\_at\_single}& attention + GT     & attention map of the bottleneck feature\\
+\texttt{gt\_at\_multi}& attention + GT      & attention maps at two feature levels\\
+\texttt{gt\_fitnet}   & feature + GT        & the bottleneck \emph{feature} itself (FitNets)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%============================================================
+\section{Results}
+
+\begin{table}[h]
+\centering
+\caption{Mean localization error (m) --- in-distribution (clean) and under five
+corruptions. Lower is better; \textbf{FitNets is best in every column}.}
+\setlength{\tabcolsep}{4.5pt}\footnotesize
+\begin{tabular}{lrrrrrrr}
+\toprule
+Variant & Seeds & Clean & noise\,$\sigma$0.1 & noise\,$\sigma$0.2 & AP-drop & rand-AP & blur\\
+\midrule
+\texttt{gt\_only} (baseline) & 3 & 1.062 & 7.656 & 11.924 & 2.162 & 2.143 & 1.435\\
+\texttt{kd\_out\_only}       & 1 & 1.259 & 14.575 & 14.646 & 3.015 & 2.915 & 1.914\\
+\texttt{gt\_kd\_out}         & 3 & 1.081 & 5.731 & 9.218 & 2.081 & 2.107 & 1.451\\
+\texttt{gt\_at\_single}      & 1 & 1.058 & 8.171 & 7.902 & 2.152 & 2.193 & 1.177\\
+\texttt{gt\_at\_multi}       & 3 & 0.966 & 7.866 & 8.069 & 1.979 & 2.002 & 1.044\\
+\textbf{\texttt{gt\_fitnet}} & 3 & \textbf{0.900} & \textbf{1.727} & \textbf{2.155} & \textbf{1.895} & \textbf{1.956} & \textbf{0.901}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent 3-seed std is small where it matters: \texttt{gt\_fitnet} clean
+$0.900\pm0.020$, noise\,$\sigma$0.1 $1.727\pm0.220$; baseline clean
+$1.062\pm0.008$, noise\,$\sigma$0.1 $7.656\pm1.84$.
+
+\begin{figure}[h]
+\centering
+\figbox{StudyC-figs/fig-studyC-degradation.png}{0.72}
+\caption{\textbf{The headline.} As input noise increases, the no-KD baseline (and
+output/attention KD) degrade catastrophically ($1.06\!\to\!7.7\!\to\!11.9$\,m),
+while the FitNets student stays nearly flat ($0.90\!\to\!1.73\!\to\!2.16$\,m). The
+robustness advantage \emph{grows} with corruption severity.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\figbox{StudyC-figs/fig-studyC-robustness.png}{0.68}
+\caption{\textbf{Noise $\sigma$=0.1 robustness} across recipes (error bars = seed
+std). FitNets is $\approx$4.4$\times$ more robust than the baseline; attention
+transfer does not help robustness, and output-KD without ground truth is
+\emph{harmful}.}
+\end{figure}
+
+%============================================================
+\section{Which knowledge helps --- and why}
+
+\paragraph{Feature matching (FitNets) wins on everything.} Forcing the student's
+internal bottleneck feature to match the teacher's regularizes the student toward
+the teacher's \emph{feature geometry}. That geometry is both more accurate
+(\textbf{0.900\,m vs.\ 1.062 baseline, $\sim$15\% better}) and far more
+noise-tolerant: the student inherits the teacher's robust representation, giving
+\textbf{$\sim$4.4$\times$ (at $\sigma$0.1) and $\sim$5.5$\times$ (at $\sigma$0.2)}
+lower error than the baseline. Robustness comes essentially for free.
+
+\paragraph{Attention transfer helps accuracy, not robustness.} Matching only the
+spatial \emph{attention map} (where the network looks) gives the best clean
+accuracy among the non-FitNets recipes (\texttt{gt\_at\_multi} 0.966\,m) but leaves
+robustness at the baseline level ($\sim$7.9\,m). The attention map carries ``where''
+but not the noise-tolerant feature statistics.
+
+\paragraph{Output KD helps robustness a little, accuracy not at all.} Matching only
+the teacher's final heatmap (\texttt{gt\_kd\_out}) smooths predictions --- modest
+robustness gain ($5.7$ vs.\ $7.7$\,m) --- but does not reshape the student's internal
+features, so clean accuracy is unchanged ($1.08$\,m).
+
+\paragraph{KD without ground truth is harmful.} \texttt{kd\_out\_only}
+(teacher outputs, no GT) is worst on every metric: with no ground-truth anchor the
+student overfits the teacher's imperfect outputs.
+
+\paragraph{Answer.} The useful knowledge is the teacher's \emph{intermediate feature
+representation}, transferred by direct feature regression (FitNets) --- not its
+attention maps, and not its outputs.
+
+%============================================================
+\section{Caveats (for honesty)}
+\begin{itemize}
+\item The two \emph{screening} variants (\texttt{kd\_out\_only}, \texttt{gt\_at\_single})
+are single-seed (lean-seed plan); the baseline, the two incumbents, and the winner
+(\texttt{gt\_fitnet}) are 3-seed, so the headline comparison is seed-backed.
+\item Metric is the \emph{mean} (median is pixel-quantized). The KD weight is
+auto-balanced per the first batch, so recipes are compared at equal relative KD
+strength. Corruptions are applied to the fig10b test set with identical seeds
+across variants (a controlled robustness comparison, not new-environment data).
+\end{itemize}
+
+%============================================================
+\section{Conclusion}
+
+For compressing DLoc into an edge-deployable student, \textbf{FitNets feature
+distillation is the clear choice}: it gives the best in-distribution accuracy
+(0.900\,m, $\sim$15\% better than no-KD) \emph{and} dramatically better robustness
+to input corruption ($\sim$4--5$\times$ under noise), at $\approx$7$\times$
+compression. This answers the mechanism question directly --- the teacher's
+\emph{feature} knowledge is what transfers --- and gives a strong deployment
+argument: the distilled lightweight model is not just smaller but measurably more
+noise-tolerant than the same student trained on ground truth alone.
+
+\end{document}
