@@ -1,0 +1,288 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\figbox}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=#2\linewidth]{#1}}%
+  {\fbox{\parbox[c][4cm][c]{#2\linewidth}{\centering\small\color{gray}[\texttt{#1}]}}}}
+
+\title{\textbf{Toward an Edge-Efficient DLoc: Two Studies on Architecture and Distillation}\\[3pt]
+\large Study A --- spatial preservation vs.\ parameter count \quad$\vert$\quad
+Study C --- which teacher knowledge helps}
+\author{DLoc Lightweight Localization Team}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent These two studies examine how to build a compressed, deployable WiFi
+indoor-localization model from the large DLoc teacher.
+\textbf{Study A} asks \emph{what architectural ingredient preserves accuracy at a
+low parameter count} --- and \emph{why}. \textbf{Study C} asks, when distilling the
+teacher into the compressed student, \emph{which kind of teacher knowledge actually
+helps}. The two independent experiments point to the same answer: what matters is
+the model's internal \emph{spatial / feature representation}, not raw capacity and
+not output-level matching. All errors are the \emph{mean} localization error
+(metres); the median is pixel-quantized and cannot resolve sub-decimetre
+differences, so mean is used throughout.
+
+%##########################################################################
+\section{Study A --- Spatial Preservation vs.\ Parameter Count}
+
+Study A builds one configurable student and toggles a single knob at a time, so any
+two rows are a controlled comparison. The encoder is held at the ImageNet-pretrained
+MobileNetV2; the capacity axis is the \emph{decoder width}, so extra parameters are
+added \emph{without} touching the pretraining.
+
+\subsection{Results --- the gain from spatial preservation}
+
+\begin{table}[h]
+\centering
+\caption{Study~A results (mean / median / P90 error, m). ``no-skip'' = plain
+MobileNetV2 decoder; ``skip'' = U-Net skip connections; ``ASPP'' = multi-scale
+bottleneck.}
+\setlength{\tabcolsep}{5pt}\small
+\begin{tabular}{llrrrrr}
+\toprule
+Configuration & Skips & Params & FLOPs & Mean & Median & P90\\
+\midrule
+no-skip, dec$\times$0.5 & no  & 2.02M & 0.92G & 0.881 & 0.721 & 1.565\\
+no-skip, dec$\times$1.0 & no  & 2.27M & 1.28G & \textbf{0.882}$\pm$0.018 & 0.719 & 1.570\\
+no-skip, dec$\times$2.0 & no  & 2.92M & 2.51G & 0.883 & 0.721 & 1.562\\
+\midrule
+skip, dec$\times$0.5    & yes & 2.09M & 1.00G & 0.851 & 0.671 & 1.513\\
+skip, dec$\times$1.0    & yes & 2.41M & 1.45G & \textbf{0.830}$\pm$0.003 & 0.695 & 1.435\\
+skip, dec$\times$2.0    & yes & 3.19M & 2.85G & 0.866 & 0.721 & 1.513\\
+\midrule
+skip + ASPP, dec$\times$1.0 & yes & 3.28M & --- & \textbf{0.791} & 0.671 & 1.432\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Capacity alone does nothing; spatial structure does.} Tripling the
+no-skip decoder (2.02\,M $\to$ 2.92\,M params) leaves the error \emph{flat}
+($0.881\!\to\!0.882\!\to\!0.883$\,m). Adding skip connections lowers the error at
+\emph{every} width. At matched decoder width the improvement is: mean
+$0.882\!\to\!0.830$ (\textbf{$-5.9\%$}), P90 $1.570\!\to\!1.435$
+(\textbf{$-8.6\%$}), and with multi-scale (ASPP) mean $\to0.791$
+(\textbf{$-10.3\%$}). The paired per-sample test is decisive
+(Wilcoxon $p=1.8\times10^{-11}$, $n=4260$; seed std only $\pm0.003$). A skip model
+with \emph{fewer} parameters beats a no-skip model with \emph{more}
+(skip@2.41M $=0.830$ vs.\ no-skip@2.92M $=0.883$). Versus the \emph{old} pipeline,
+the full DLoc baseline is 16.5\,M parameters; the skip student reaches comparable
+or better accuracy at \textbf{$\approx$6.8$\times$ fewer parameters}.
+
+\subsection{Depth of each model}
+
+``Depth'' = number of learnable weight layers along the network.
+\textbf{Study~A holds depth constant}: all runs have the same depth --- the ablation
+varies \emph{width} and \emph{skip-connectivity}, never depth. So the accuracy
+differences cannot be attributed to a deeper network.
+
+\begin{table}[h]
+\centering
+\caption{Model depths and parameter counts.}
+\setlength{\tabcolsep}{6pt}\footnotesize
+\begin{tabular}{lrrl}
+\toprule
+Model & Params & Depth & Composition\\
+\midrule
+DLoc baseline (old) & 16.5M & $\approx$36 & 6 enc + 9 dec ResNet blocks + down/up/IO\\
+MobileNetV2, no-skip & 2.27M & $\approx$55 & 51-layer MobileNetV2 encoder + 4-layer decoder\\
+MobileNetV2-UNet, skip & 2.41M & $\approx$55 & \emph{same depth} + 3 skip connections\\
+MobileNetV2-UNet + ASPP & 3.28M & $\approx$56 & + multi-scale bottleneck module\\
+TinyCNN & 47K & $\approx$12 & 3 conv blocks + 2 deconv + 1$\times$1 head\\
+Mamba-DLoc & 653K & --- & 3-conv stem + 4 Mamba blocks + 3-conv decoder\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Why skip connections increase accuracy --- what the gradients show}
+
+The intuition raised was: \emph{``the gradient to the early layers is very small
+(vanishing), so the skip carries over part of what was learned in the initial
+layers.''} We tested this by logging, every epoch, the L2 norm of the gradient
+reaching each layer group (3 seeds). The measurement gives a clear --- and partly
+surprising --- answer.
+
+\paragraph{There is no vanishing gradient here.} In both models the gradient
+profile is \emph{U-shaped}: largest at the input (\texttt{inc}, \texttt{enc1}) and
+output (\texttt{final}), smallest in the middle. Even \emph{without} skips the early
+layers receive among the \emph{largest} gradients --- they are not starved.
+
+\paragraph{Skips make the early-layer gradient \emph{smaller}, and move learning to
+the output.} Adding skips reduces the gradient reaching the first layers by about
+$11\times$ (3-seed mean at epoch~1: no-skip $0.231$ vs.\ skip $0.021$; per-seed
+ratios $8$--$20\times$), settling to $\approx2\times$ at convergence, while the
+\emph{output}-layer gradient \emph{grows}.
+
+\paragraph{Why: forward feature-reuse (this confirms the ``carry over'' idea).} The
+skip copies the high-resolution early feature maps \emph{directly} into the decoder,
+which reconstructs the sharp 2D peak from them instead of forcing error back through
+the bottleneck --- so the early layers barely change (small gradient) and stay near
+their good pretrained state, while the decoder does more of the work. Even though a
+skip gives \texttt{enc1} an \emph{extra} gradient path, its gradient is
+\emph{smaller} with skips --- proof the decoder no longer needs to backpropagate
+much error through the encoder. This is exactly ``carrying over what was learned in
+the initial layers,'' but as a \emph{forward} signal, not a gradient-highway rescue.
+
+\subsection{Gradient-descent snapshot and gradient-flow graphs}
+
+60-epoch runs over 3 seeds (42/123/777); figures show the seed mean with a min--max
+band. Purpose: gradient behaviour, not final accuracy (the converged 120-epoch
+comparison, where skip wins, is the table above).
+
+\begin{figure}[h]
+\centering
+\figbox{StudyA-figs/fig-grad-profile.png}{0.70}
+\caption{\textbf{Gradient vs.\ depth (the key result).} Gradient L2 norm (log)
+reaching each layer group, input\,$\to$\,output; early layers highlighted; mean of 3
+seeds, band = min--max. Both profiles are U-shaped (no vanishing gradient); the
+no-skip curve sits \emph{above} the skip curve everywhere except the output ---
+skips make the early-layer gradient $\sim$11$\times$ smaller and shift learning to
+the decoder.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\figbox{StudyA-figs/fig-grad-early.png}{0.62}
+\caption{\textbf{Early-layer gradient over training} (3 seeds, band = min--max).
+The no-skip first layer keeps a $\sim$2$\times$ larger gradient than the skip one
+throughout --- the skip model leaves its early layers nearer their pretrained state.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\figbox{StudyA-figs/fig-training-curves.png}{0.62}
+\caption{\textbf{Gradient-descent snapshot} (60-epoch diagnostic, 3 seeds). Both
+train stably; shown for training dynamics, not the accuracy comparison.}
+\end{figure}
+
+\paragraph{Study A takeaway.} Accuracy comes from preserving the spatial relation
+between adjacent pixels (skips, multi-scale), \emph{independent of parameter count
+and depth}; the mechanism is forward feature-reuse. This supports the U-Net choice
+and reframes the Mamba failure as a loss of 2D spatial locality, not a lack of
+capacity.
+
+%##########################################################################
+\section{Study C --- Which Teacher Knowledge Helps (Distillation Mechanism)}
+
+When the large DLoc teacher is distilled into a compressed MobileNet student (2.3\,M
+params, $\approx$7$\times$ smaller), which \emph{kind} of teacher knowledge helps?
+Six recipes differ only in the knowledge-distillation (KD) term, on the same
+student, data, and schedule; the KD weight is \emph{auto-balanced on the first
+batch} so all recipes start at equal relative strength. Robustness is measured by
+corrupting the \emph{same} fig10b test set (no new data). Seeds: 3 on the anchors
+and on the winner; 1 on the two screening variants.
+
+\begin{table}[h]
+\centering
+\caption{The six recipes (only the KD term changes).}
+\setlength{\tabcolsep}{6pt}\small
+\begin{tabular}{lll}
+\toprule
+Variant & KD knowledge & What is matched\\
+\midrule
+\texttt{gt\_only}      & none (baseline)      & ground-truth MSE only\\
+\texttt{kd\_out\_only} & output, \emph{no} GT & teacher output heatmap only\\
+\texttt{gt\_kd\_out}   & output + GT          & teacher output heatmap (soft targets)\\
+\texttt{gt\_at\_single}& attention + GT       & attention map of the bottleneck feature\\
+\texttt{gt\_at\_multi} & attention + GT       & attention maps at two feature levels\\
+\texttt{gt\_fitnet}    & feature + GT         & the bottleneck \emph{feature} itself (FitNets)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Results}
+
+\begin{table}[h]
+\centering
+\caption{Mean error (m) --- clean and under five corruptions. Lower is better;
+\textbf{FitNets is best in every column}.}
+\setlength{\tabcolsep}{4.5pt}\footnotesize
+\begin{tabular}{lrrrrrrr}
+\toprule
+Variant & Seeds & Clean & noise\,$\sigma$0.1 & noise\,$\sigma$0.2 & AP-drop & rand-AP & blur\\
+\midrule
+\texttt{gt\_only} (baseline) & 3 & 1.062 & 7.656 & 11.924 & 2.162 & 2.143 & 1.435\\
+\texttt{kd\_out\_only}       & 1 & 1.259 & 14.575 & 14.646 & 3.015 & 2.915 & 1.914\\
+\texttt{gt\_kd\_out}         & 3 & 1.081 & 5.731 & 9.218 & 2.081 & 2.107 & 1.451\\
+\texttt{gt\_at\_single}      & 1 & 1.058 & 8.171 & 7.902 & 2.152 & 2.193 & 1.177\\
+\texttt{gt\_at\_multi}       & 3 & 0.966 & 7.866 & 8.069 & 1.979 & 2.002 & 1.044\\
+\textbf{\texttt{gt\_fitnet}} & 3 & \textbf{0.900} & \textbf{1.727} & \textbf{2.155} & \textbf{1.895} & \textbf{1.956} & \textbf{0.901}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent 3-seed std where it matters: \texttt{gt\_fitnet} clean $0.900\pm0.020$,
+noise\,$\sigma$0.1 $1.727\pm0.220$; baseline clean $1.062\pm0.008$,
+noise\,$\sigma$0.1 $7.656\pm1.84$.
+
+\begin{figure}[h]
+\centering
+\figbox{StudyC-figs/fig-studyC-degradation.png}{0.70}
+\caption{\textbf{The headline.} As input noise increases, the baseline (and
+output/attention KD) degrade catastrophically ($1.06\!\to\!7.7\!\to\!11.9$\,m),
+while FitNets stays nearly flat ($0.90\!\to\!1.73\!\to\!2.16$\,m). The advantage
+\emph{grows} with corruption severity.}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\figbox{StudyC-figs/fig-studyC-robustness.png}{0.64}
+\caption{\textbf{Noise $\sigma$=0.1 robustness} (error bars = seed std). FitNets is
+$\approx$4.4$\times$ more robust than baseline; attention transfer does not help
+robustness, and output-KD without ground truth is harmful.}
+\end{figure}
+
+\subsection{Which knowledge helps --- and why}
+
+\textbf{Feature matching (FitNets) wins on everything.} Forcing the student's
+internal feature to match the teacher's regularizes it toward the teacher's
+\emph{feature geometry} --- both more accurate (\textbf{0.900 vs.\ 1.062, $\sim$15\%
+better}) and far more noise-tolerant (\textbf{$\sim$4.4$\times$ at $\sigma$0.1,
+$\sim$5.5$\times$ at $\sigma$0.2}). Robustness comes essentially for free.
+\textbf{Attention transfer} gives the best clean accuracy among the non-FitNets
+recipes (0.966) but leaves robustness at baseline --- the attention map carries
+``where,'' not the noise-tolerant feature statistics. \textbf{Output KD} smooths
+predictions (modest robustness gain) but does not reshape internal features, so
+clean accuracy is unchanged. \textbf{KD without ground truth} is worst on every
+metric. \emph{Answer:} the useful knowledge is the teacher's intermediate
+\emph{feature} representation --- not its attention maps, and not its outputs.
+
+%##########################################################################
+\section{Combined Conclusion}
+
+The two studies converge on one message: for WiFi localization, what carries
+accuracy and robustness is the \textbf{internal spatial/feature representation}.
+\begin{itemize}
+\item \textbf{Architecturally (Study A):} preserve spatial structure --- skip
+connections and multi-scale aggregation lower the error independent of parameter
+count and depth, by routing high-resolution early features \emph{forward} into the
+decoder (not by fixing any gradient problem --- there is none).
+\item \textbf{In training (Study C):} transfer the teacher's \emph{feature}
+representation --- FitNets feature distillation gives the best accuracy
+\emph{and} $\sim$4--5$\times$ better noise robustness, while attention- and
+output-level KD do not.
+\end{itemize}
+Together they yield a concrete recipe for an edge-deployable model: a
+spatially-structured U-Net student ($\approx$7$\times$ smaller than DLoc) trained
+with FitNets feature distillation --- as accurate as the large model, and measurably
+more noise-tolerant.
+
+\paragraph{Caveats (for honesty).} Study~A: the gradient runs are 60-epoch
+diagnostics (the converged accuracy comparison is 120-epoch); the encoder-width axis
+is from-scratch (secondary). Study~C: the two \emph{screening} variants
+(\texttt{kd\_out\_only}, \texttt{gt\_at\_single}) are single-seed; the baseline, the
+two incumbents, and the winner are 3-seed, so the headline is seed-backed. Both: the
+metric is the mean; KD weights are auto-balanced for a fair comparison; robustness
+corruptions are applied to the fig10b test set with identical seeds across variants.
+
+\end{document}
