@@ -66,11 +66,13 @@ def run_list(machine, noise):
                 + student("K7", "unet_d05_gt", "unet_d05")
                 + student("K8", "unet_d20_gt", "unet_d20")
                 + student("K9", "unet_aspp_gt", "unet_aspp"))
-    out = []
-    for i, fold in enumerate(("env2", "env3", "env4"), 1):
-        out += teacher(f"H{i}", fold)
-        out += student("H4", f"unet_gt_{fold}", "unet", fold=fold)
-        out += student("H5", f"unet_fitnet_{fold}", "unet", fold=fold, kd="fitnet")
+    out = []                       # one seed on all folds first, so an early stop still leaves a full result
+    for seed in SEEDS:
+        for i, fold in enumerate(("env2", "env3", "env4"), 1):
+            if seed == SEEDS[0]:
+                out += teacher(f"H{i}", fold)
+            out += student("H4", f"unet_gt_{fold}", "unet", seeds=[seed], fold=fold)
+            out += student("H5", f"unet_fitnet_{fold}", "unet", seeds=[seed], fold=fold, kd="fitnet")
     return out + student("H6", "mamba_gt", "mamba")
 
 
