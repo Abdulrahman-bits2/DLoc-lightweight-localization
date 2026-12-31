@@ -89,3 +89,9 @@ NilesConf/*_BEFORE_DATAFIX.pptx
 NilesConf/*_PREMERGE.pptx
 NilesConf/*_PRE_REVIEWFIX.pptx
 NilesConf/submission/main - Copy.pdf
+
+# ---- Paper runs: large local folders (results_paper/ is small and stays in git) ----
+cache_paper/
+signals_paper/
+runs_paper/
+quick/
