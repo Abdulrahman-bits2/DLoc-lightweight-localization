@@ -67,6 +67,7 @@ def main():
         teacher.step_lr()
         if not np.isfinite(loc + off):
             sys.exit(f"[{args.name}] loss is not finite at epoch {epoch}")
+        train_sec = time.time() - t0
         teacher.eval()
         m = pd.metrics(pd.predict_errors(teacher, run.sets["val"], device))
         is_best = m["mean"] < best["mean"]
@@ -76,7 +77,8 @@ def main():
         save_torch(run.resume_path, dict(epoch=epoch, nets=teacher.state(), optim=teacher.optim_state(), best=best))
         sec = time.time() - t0
         run.log(dict(epoch=epoch, loss_location=loc / n, loss_offset=off / n, val_mean=m["mean"],
-                     val_median=m["median"], val_p90=m["p90"], val_p99=m["p99"], seconds=sec))
+                     val_median=m["median"], val_p90=m["p90"], val_p99=m["p99"], seconds=sec,
+                     train_seconds=train_sec))
         print(f"[{args.name}] epoch {epoch}/{args.epochs} {sec:.0f}s ({sec/n:.2f} s/batch) val mean {m['mean']:.3f} "
               f"median {m['median']:.3f} P90 {m['p90']:.3f}{'  *best' if is_best else ''}", flush=True)
         if epoch < args.epochs and run.must_pause(sec):

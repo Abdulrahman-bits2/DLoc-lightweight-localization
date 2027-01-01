@@ -42,6 +42,25 @@ error over clean input, noise 0.1 and noise 0.2.
 
 Results to copy back: the folder `results_paper/` (small). Keep `runs_paper/` (weights) on the machine.
 
+## One rented machine, limited money (all 51 July runs)
+
+`july` joins the lab and Kaggle lists, most important runs first, and chooses the noise level itself.
+Prepare and check the data as in steps 2 and 3 above, then:
+
+    python code/training/run_paper.py july --quick
+    python code/training/forecast.py --measure                             # speed test, about 8 minutes
+    python code/training/forecast.py --money 60 --price 2.25 --jobs 3      # percent, hours and cost
+    python code/training/upload_results.py --repo USER/NAME --every 15     # second terminal: backup
+    python code/training/run_paper.py july --hours 24                      # pauses before the money ends
+    python code/training/upload_results.py --repo USER/NAME                # must end with BACKUP OK
+
+Every backup also updates `results_paper/PROGRESS.md`: percent finished, money left, top-up needed.
+
+To continue later on a new machine:
+
+    python code/training/upload_results.py --repo USER/NAME --download ./back
+    python code/training/run_paper.py july --restore ./back
+
 ## H100 machine (24 runs)
 
     python code/training/prepare_paper_data.py

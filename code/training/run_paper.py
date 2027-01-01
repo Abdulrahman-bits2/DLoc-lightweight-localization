@@ -7,6 +7,8 @@ run_paper.py -- one launcher for all 75 runs of the journal paper.
   python code/training/run_paper.py lab --noise 0.1     same, once the noise level is known
   python code/training/run_paper.py kaggle --hours 11.3 --only K1,K2 --restore /kaggle/input/...
   python code/training/run_paper.py h100 --jobs 2
+  python code/training/run_paper.py july --jobs 3 --hours 24     all 51 July runs (lab + kaggle) on one
+                                                                 machine, most important first
 
 Stop it with Ctrl+C at any time. The same command continues: finished runs are skipped and an
 interrupted run goes on from its last finished epoch.
@@ -24,6 +26,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEEDS = [42, 123, 777]
 NOISE_LEVELS = [0.05, 0.1, 0.2]
 PAUSED = 3
+# One machine, limited money: every line that finishes completes another table of the paper.
+JULY_ORDER = [
+    ("L1", None), ("K2", 42), ("K1", 42), ("K3", None), ("L3", 42), ("L2", 42),   # teacher, skips x FitNets
+    ("K2 K1 L3 L2", 123), ("K2 K1 L3 L2", 777),                                   # the same with 3 seeds
+    ("K4", None), ("L4", None),                                                   # noise in training
+    ("K10", None), ("L5", None), ("L8", None), ("L6", None),                      # models of the NILES paper
+    ("K5 K6 K7 K8", 42), ("K5 K6 K7 K8", 123), ("K5 K6 K7 K8", 777),              # Study A table
+    ("K9", None), ("L7", None),
+]
 
 
 def student(group, label, model, seeds=SEEDS, **kw):
@@ -66,6 +77,10 @@ def run_list(machine, noise):
                 + student("K7", "unet_d05_gt", "unet_d05")
                 + student("K8", "unet_d20_gt", "unet_d20")
                 + student("K9", "unet_aspp_gt", "unet_aspp"))
+    if machine == "july":
+        every = run_list("lab", noise) + run_list("kaggle", noise)
+        return [t for groups, seed in JULY_ORDER for t in every
+                if t["group"] in groups.split() and seed in (None, t["seed"])]
     out = []                       # one seed on all folds first, so an early stop still leaves a full result
     for seed in SEEDS:
         for i, fold in enumerate(("env2", "env3", "env4"), 1):
@@ -99,7 +114,7 @@ class Launcher:
 
     def tasks(self):
         noise = self.a.noise or (0.1 if self.a.quick else choose_noise(self.a.results_dir)
-                                 if self.a.machine == "kaggle" else None)
+                                 if self.a.machine in ("kaggle", "july") else None)
         out = run_list(self.a.machine, noise)
         if self.a.quick:
             out = [t for t in out if t["seed"] == 42 or t["group"] == "K4"]
@@ -115,7 +130,7 @@ class Launcher:
 
     def blocked(self, t):
         if t.get("noise", 0) is None:
-            return "needs the noise level (finish K3 on Kaggle, then add --noise)"
+            return "needs the noise level (finish K3, then add --noise on the lab machine)"
         if t["kind"] == "signals" and not self.is_done(dict(kind="teacher", name=t["teacher"])):
             return f"needs {t['teacher']}"
         if t.get("kd", "none") != "none" and not self.is_done(dict(kind="signals", fold=t["fold"])):
@@ -231,7 +246,7 @@ class Launcher:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("machine", choices=["lab", "kaggle", "h100"])
+    p.add_argument("machine", choices=["lab", "kaggle", "h100", "july"])
     p.add_argument("--list", action="store_true")
     p.add_argument("--quick", action="store_true", help="2 short epochs of one seed of every run type")
     p.add_argument("--quick_samples", type=int, default=320)

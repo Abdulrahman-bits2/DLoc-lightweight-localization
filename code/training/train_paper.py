@@ -136,6 +136,7 @@ def main():
         if not np.isfinite(total):
             sys.exit(f"[{args.name}] loss is not finite at epoch {epoch}")
 
+        train_sec = time.time() - t0
         model.eval()
         m = pd.metrics(pd.predict_errors(model, run.sets["val"], device))
         is_best = m["mean"] < best["mean"]
@@ -147,7 +148,7 @@ def main():
             regressor=regressor.state_dict() if regressor is not None else None, beta=beta, best=best))
         sec = time.time() - t0
         run.log(dict(epoch=epoch, lr=lr, train_loss=total / seen, val_mean=m["mean"], val_median=m["median"],
-                     val_p90=m["p90"], val_p99=m["p99"], seconds=sec))
+                     val_p90=m["p90"], val_p99=m["p99"], seconds=sec, train_seconds=train_sec))
         print(f"[{args.name}] epoch {epoch}/{args.epochs} {sec:.0f}s loss {total/seen:.5f} "
               f"val mean {m['mean']:.3f} median {m['median']:.3f} P90 {m['p90']:.3f}{'  *best' if is_best else ''}",
               flush=True)

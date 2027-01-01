@@ -102,7 +102,7 @@ class Run:
 
     def finish(self, forward, device, best, extra):
         """Test set and corruptions, once, with the best-on-validation weights."""
-        a, res = self.args, {}
+        a, res, t0 = self.args, {}, time.time()
         for c in CORRUPTIONS if a.fold == "july" else CORRUPTIONS[:1]:
             err = pd.predict_errors(forward, self.sets["test"], device, c)
             np.save(os.path.join(self.res, f"test_{c['name']}.npy"), err.astype(np.float32))
@@ -112,6 +112,7 @@ class Run:
         save_json(self.summary_path, dict(
             name=a.name, fold=a.fold, seed=a.seed, best_epoch=best["epoch"], best_val_mean=best["mean"],
             test=res, val=val, counts=self.counts, split_id=self.split_id, code=code_version(),
+            test_seconds=time.time() - t0,
             gpu=torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
             args={k: v for k, v in vars(a).items() if k != "stop_at"}, **extra))
         if os.path.exists(self.resume_path):
