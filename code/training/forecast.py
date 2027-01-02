@@ -133,7 +133,10 @@ class Forecast:
         res = self.a.results_dir
         if t["kind"] == "signals":
             n = self.n[t["fold"]]["train"]
-            return (0.0, True) if os.path.exists(os.path.join(self.a.signals_dir, t["fold"], "meta.json")) \
+            users = [u for (k, fold), names in same_type.items() for u in names
+                     if fold == t["fold"] and k.endswith(("-fitnet", "-attention", "-output"))]
+            used = all(os.path.exists(os.path.join(res, u, "summary.json")) for u in users)   # then they are deleted
+            return (0.0, True) if used or os.path.exists(os.path.join(self.a.signals_dir, t["fold"], "meta.json")) \
                 else (SIGNAL_HOURS * n / 15000, False)
         if os.path.exists(os.path.join(res, t["name"], "summary.json")):
             return 0.0, True

@@ -33,6 +33,7 @@ def main():
         # K3 seed 42 and K4 seeds 123, 777 are the same experiment
         key = re.sub(r"_s\d+$", "", s["name"])
         key = re.sub(r"^K[34]_", "K3-4_", key)
+        key = key.replace("C3_unet_fitnet_w1.0", "L3_unet_fitnet_w1.0")     # the same here, seed 42 and 123, 777
         groups.setdefault(key, []).append(s)
     if not groups:
         raise SystemExit(f"No finished runs in {a.results_dir}")

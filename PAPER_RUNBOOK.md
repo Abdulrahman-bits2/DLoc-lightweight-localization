@@ -61,14 +61,41 @@ To continue later on a new machine:
     python code/training/upload_results.py --repo USER/NAME --download ./back
     python code/training/run_paper.py july --restore ./back
 
-## H100 machine (24 runs)
+## Control runs and repeats (July, after the main list)
+
+These test two of our own choices. The rules were written before the results: see
+`results_paper/CONTROL_RUNS.md` in the backup. All use `--fold july`.
+
+    python code/training/train_paper_teacher.py --name C1_dloc_120ep_july --seed 42 --epochs 120
+    python code/training/train_paper.py --name C2_unet_fitnet_w0.1_s42 --model unet --kd fitnet --kd_ratio 0.1 --seed 42
+    python code/training/train_paper.py --name C3_unet_fitnet_w1.0_s42 --model unet --kd fitnet --kd_ratio 1.0 --seed 42
+
+Decided on validation: the 50-epoch teacher stays, and weight 1.0 is better than 0.3. So L2, L3 and L4 are
+repeated with `--kd_ratio 1.0`, as `L2_mobilenet_fitnet_w1.0`, `L3_unet_fitnet_w1.0` (its seed 42 is C3) and
+`L4_unet_fitnet_w1.0_noise0.1`. The weight 0.3 runs stay in the tables.
+
+## August sessions and Mamba
 
     python code/training/prepare_paper_data.py
     python code/training/run_paper.py h100 --quick
-    python code/training/run_paper.py h100 --jobs 2
+    python code/training/run_paper.py h100 --jobs 5          # 24 runs
+    python code/training/run_paper.py h100_noise --jobs 5    # 18 runs more, teachers are shared
 
-Needs all July and August files (about 65 GB), about 50 GB for the converted data and about
-180 GB for the teacher features. Mamba (H6) needs the `mamba-ssm` package.
+| Group | Model, three seeds on each fold | List |
+|---|---|---|
+| H1-H3 | DLoc teacher, one for each fold | both |
+| H4 | U-Net | h100 |
+| H5 | U-Net + FitNets, weight 1.0 | h100 |
+| H6 | Mamba (July) | h100 |
+| H7 | U-Net + FitNets, weight 1.0, noise 0.1 | h100_noise |
+| H8 | U-Net, noise 0.1 | h100_noise |
+
+Weight 1.0 and noise 0.1 were chosen on July validation data, before any August run.
+
+Disk: about 50 GB for the converted data, and 50-62 GB for the teacher signals of one fold. The launcher
+keeps the signals of one fold at a time and deletes them when all runs that need them are finished. It waits
+while `signals_paper/july` exists: delete that folder first. The `.mat` files can be deleted after
+`DATA READY`. Mamba (H6) needs the `mamba-ssm` package, and only one Mamba run is started at a time.
 
 ## Kaggle (29 runs)
 

@@ -6,7 +6,8 @@ run_paper.py -- one launcher for all 75 runs of the journal paper.
   python code/training/run_paper.py lab                 the real runs
   python code/training/run_paper.py lab --noise 0.1     same, once the noise level is known
   python code/training/run_paper.py kaggle --hours 11.3 --only K1,K2 --restore /kaggle/input/...
-  python code/training/run_paper.py h100 --jobs 2
+  python code/training/run_paper.py h100 --jobs 5       24 runs: August sessions, and Mamba
+  python code/training/run_paper.py h100_noise --jobs 5     18 runs: August sessions with noise in training
   python code/training/run_paper.py july --jobs 3 --hours 24     all 51 July runs (lab + kaggle) on one
                                                                  machine, most important first
 
@@ -26,6 +27,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEEDS = [42, 123, 777]
 NOISE_LEVELS = [0.05, 0.1, 0.2]
 PAUSED = 3
+# Chosen on July VALIDATION data before any August run (results_paper/CONTROL_RUNS.md): the FitNets weight
+# 1.0 was better than 0.1 and 0.3, noise 0.1 was better than 0.05 and 0.2.
+AUGUST_KD_RATIO, AUGUST_NOISE = 1.0, 0.1
+AUGUST_FOLDS = ("env2", "env3", "env4")
 # One machine, limited money: every line that finishes completes another table of the paper.
 JULY_ORDER = [
     ("L1", None), ("K2", 42), ("K1", 42), ("K3", None), ("L3", 42), ("L2", 42),   # teacher, skips x FitNets
@@ -81,14 +86,20 @@ def run_list(machine, noise):
         every = run_list("lab", noise) + run_list("kaggle", noise)
         return [t for groups, seed in JULY_ORDER for t in every
                 if t["group"] in groups.split() and seed in (None, t["seed"])]
-    out = []                       # one seed on all folds first, so an early stop still leaves a full result
-    for seed in SEEDS:
-        for i, fold in enumerate(("env2", "env3", "env4"), 1):
-            if seed == SEEDS[0]:
-                out += teacher(f"H{i}", fold)
-            out += student("H4", f"unet_gt_{fold}", "unet", seeds=[seed], fold=fold)
-            out += student("H5", f"unet_fitnet_{fold}", "unet", seeds=[seed], fold=fold, kd="fitnet")
-    return out + student("H6", "mamba_gt", "mamba")
+    fit = dict(kd="fitnet", kd_ratio=AUGUST_KD_RATIO)
+    label, out = f"unet_fitnet_w{AUGUST_KD_RATIO}", []
+    if machine == "h100_noise":
+        for fold in AUGUST_FOLDS:
+            i = AUGUST_FOLDS.index(fold) + 1
+            out += (teacher(f"H{i}", fold)
+                    + student("H8", f"unet_noise{AUGUST_NOISE}_{fold}", "unet", fold=fold, noise=AUGUST_NOISE)
+                    + student("H7", f"{label}_noise{AUGUST_NOISE}_{fold}", "unet", fold=fold, noise=AUGUST_NOISE, **fit))
+        return out
+    mamba = student("H6", "mamba_gt", "mamba")
+    for i, fold in enumerate(AUGUST_FOLDS):       # fold by fold: the disk holds the signals of one fold
+        out += (teacher(f"H{i + 1}", fold) + student("H4", f"unet_gt_{fold}", "unet", fold=fold) + [mamba[i]]
+                + student("H5", f"{label}_{fold}", "unet", fold=fold, **fit))
+    return out
 
 
 def choose_noise(results_dir):
@@ -123,9 +134,23 @@ class Launcher:
             out = [t for t in out if t["group"] in keep]
         return out
 
+    def saved(self, fold):
+        return os.path.exists(os.path.join(self.a.signals_dir, fold, "meta.json"))
+
+    def used_up(self, fold):
+        """August only: every distillation run of this fold in our list is finished (or failed twice)."""
+        users = [t for t in self.tasks_now if t["fold"] == fold and t.get("kd", "none") != "none"]
+        return fold in AUGUST_FOLDS and bool(users) and all(self.is_done(t) or t["name"] in self.failed for t in users)
+
+    def free_disk(self):
+        for fold in AUGUST_FOLDS:
+            if self.saved(fold) and self.used_up(fold):
+                shutil.rmtree(os.path.join(self.a.signals_dir, fold))
+                print(f"Deleted the teacher signals of {fold}: all its runs are finished", flush=True)
+
     def is_done(self, t):
         if t["kind"] == "signals":
-            return os.path.exists(os.path.join(self.a.signals_dir, t["fold"], "meta.json"))
+            return self.saved(t["fold"]) or self.used_up(t["fold"])
         return os.path.exists(os.path.join(self.a.results_dir, t["name"], "summary.json"))
 
     def blocked(self, t):
@@ -133,6 +158,11 @@ class Launcher:
             return "needs the noise level (finish K3, then add --noise on the lab machine)"
         if t["kind"] == "signals" and not self.is_done(dict(kind="teacher", name=t["teacher"])):
             return f"needs {t['teacher']}"
+        if t["kind"] == "signals" and t["fold"] in AUGUST_FOLDS:
+            busy = [f for f in ("july",) + AUGUST_FOLDS if f != t["fold"]
+                    and os.path.exists(os.path.join(self.a.signals_dir, f))]
+            if busy:
+                return f"waits: the disk still holds the signals of {busy[0]}"
         if t.get("kd", "none") != "none" and not self.is_done(dict(kind="signals", fold=t["fold"])):
             return f"needs signals_{t['fold']}"
         return None
@@ -159,6 +189,8 @@ class Launcher:
         if t["kind"] == "student":
             c += ["--model", t["model"], "--kd", t["kd"], "--noise", str(t["noise"]),
                   "--signals_dir", a.signals_dir]
+            if "kd_ratio" in t:
+                c += ["--kd_ratio", str(t["kd_ratio"])]
         if a.quick:
             c += ["--max_samples", str(a.quick_samples)]
             if t["kind"] != "signals":
@@ -204,7 +236,10 @@ class Launcher:
 
     def next_task(self):
         busy = {t["name"] for t, _, _ in self.running.values()}
+        mamba = any(t.get("model") == "mamba" for t, _, _ in self.running.values())   # needs a lot of GPU memory
         for t in self.tasks_now:
+            if mamba and t.get("model") == "mamba":
+                continue
             if t["name"] not in busy | self.failed and not self.is_done(t) and not self.blocked(t):
                 return t
         return None
@@ -215,6 +250,7 @@ class Launcher:
             while True:
                 self.reap()
                 self.tasks_now = self.tasks()
+                self.free_disk()
                 late = self.stop_at and time.time() > self.stop_at - 600
                 for slot in range(slots):
                     if slot in self.running or self.paused or late:
@@ -237,7 +273,7 @@ class Launcher:
         print()
         for t in self.tasks_now:
             state = "FAILED, see console.txt in its runs folder" if t["name"] in self.failed else self.progress(t)
-            print(f"  {t['name']:<36}{state}")
+            print(f"  {t['name']:<42}{state}")
         left = [t for t in self.tasks_now if not self.is_done(t)]
         print(f"\n{len(self.tasks_now) - len(left)} of {len(self.tasks_now)} finished."
               + ("" if left else "  ALL DONE"))
@@ -246,7 +282,7 @@ class Launcher:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("machine", choices=["lab", "kaggle", "h100", "july"])
+    p.add_argument("machine", choices=["lab", "kaggle", "h100", "h100_noise", "july"])
     p.add_argument("--list", action="store_true")
     p.add_argument("--quick", action="store_true", help="2 short epochs of one seed of every run type")
     p.add_argument("--quick_samples", type=int, default=320)
